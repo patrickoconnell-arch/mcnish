@@ -1,0 +1,13 @@
+<manifest projecttype="ACCOUNTCUSTOMIZATION">
+    <projectname>McNishDemoLoader</projectname>
+    <frameworkversion>1.0</frameworkversion>
+    <dependencies>
+        <features>
+            <feature required="true">SERVERSIDESCRIPTING</feature>
+            <feature required="true">JOBS</feature>
+            <feature required="true">TIMETRACKING</feature>
+            <feature required="true">ADVANCEDREVENUERECOGNITION</feature>
+            <feature required="true">CUSTOMRECORDS</feature>
+        </features>
+    </dependencies>
+</manifest>

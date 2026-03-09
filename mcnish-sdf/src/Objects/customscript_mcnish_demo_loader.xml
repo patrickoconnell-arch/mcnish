@@ -1,0 +1,15 @@
+<scheduledscript scriptid="customscript_mcnish_demo_loader">
+    <name>McNish Demo Data Loader</name>
+    <notifyowner>T</notifyowner>
+    <description>Creates all demo data for the McNish Water AquaClear 500 GPM RO System project. Run after completing manual prerequisites (ARM config, feature enablement).</description>
+    <scriptfile>[/SuiteScripts/McNish/mcnish_demo_loader.js]</scriptfile>
+    <isinactive>F</isinactive>
+    <scriptdeployments>
+        <scriptdeployment scriptid="customdeploy_mcnish_demo_loader">
+            <title>McNish Demo Data Loader</title>
+            <isdeployed>T</isdeployed>
+            <loglevel>DEBUG</loglevel>
+            <status>NOTSCHEDULED</status>
+        </scriptdeployment>
+    </scriptdeployments>
+</scheduledscript>

@@ -1,0 +1,9 @@
+{
+    "name": "mcnish-demo-loader",
+    "version": "1.0.0",
+    "description": "McNish Water NetSuite demo environment data loader (SDF project)",
+    "private": true,
+    "devDependencies": {
+        "@oracle/suitecloud-cli": "^1.9.0"
+    }
+}

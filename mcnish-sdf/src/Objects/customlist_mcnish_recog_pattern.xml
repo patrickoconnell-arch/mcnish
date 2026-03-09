@@ -1,0 +1,15 @@
+<customlist scriptid="customlist_mcnish_recog_pattern">
+    <name>McNish Recognition Pattern</name>
+    <description>Recognition pattern for WIP cost recognition (ASC 606)</description>
+    <customvalues>
+        <customvalue scriptid="val_1">
+            <value>Over-Time (Cost-to-Cost)</value>
+        </customvalue>
+        <customvalue scriptid="val_2">
+            <value>Point-in-Time</value>
+        </customvalue>
+        <customvalue scriptid="val_3">
+            <value>Ratable</value>
+        </customvalue>
+    </customvalues>
+</customlist>

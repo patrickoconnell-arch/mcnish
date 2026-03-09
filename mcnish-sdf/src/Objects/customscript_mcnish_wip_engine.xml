@@ -1,0 +1,16 @@
+<suitelet scriptid="customscript_mcnish_wip_engine">
+    <name>McNish WIP Recognition Engine</name>
+    <notifyowner>T</notifyowner>
+    <description>Interactive Suitelet for WIP-based percent complete calculation and ASC 606 cost recognition. Queries WIP sub-account balances, calculates percent complete, previews cost recognition JE, and posts on user approval.</description>
+    <scriptfile>[/SuiteScripts/McNish/mcnish_wip_engine.js]</scriptfile>
+    <isinactive>F</isinactive>
+    <scriptdeployments>
+        <scriptdeployment scriptid="customdeploy_mcnish_wip_engine">
+            <title>McNish WIP Recognition Engine</title>
+            <isdeployed>T</isdeployed>
+            <loglevel>DEBUG</loglevel>
+            <status>RELEASED</status>
+            <allroles>T</allroles>
+        </scriptdeployment>
+    </scriptdeployments>
+</suitelet>

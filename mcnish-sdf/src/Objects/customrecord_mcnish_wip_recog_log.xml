@@ -1,0 +1,127 @@
+<customrecordtype scriptid="customrecord_mcnish_wip_recog_log">
+    <recordname>WIP Cost Recognition Log</recordname>
+    <description>Period-by-period audit trail of WIP-based percent complete calculation and cost recognition for ASC 606 compliance.</description>
+    <includename>T</includename>
+    <showid>T</showid>
+    <shownotes>T</shownotes>
+    <enablenumbering>T</enablenumbering>
+    <numberingprefix>WRL-</numberingprefix>
+    <numberinginit>1</numberinginit>
+    <allowinlineediting>F</allowinlineediting>
+    <allowquicksearch>T</allowquicksearch>
+    <enablesystemnotes>T</enablesystemnotes>
+    <customrecordcustomfields>
+        <customrecordcustomfield scriptid="custrecord_wrl_project">
+            <label>Project</label>
+            <fieldtype>SELECT</fieldtype>
+            <selectrecordtype>-7</selectrecordtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_period">
+            <label>Accounting Period</label>
+            <fieldtype>SELECT</fieldtype>
+            <selectrecordtype>-105</selectrecordtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_perf_obligation">
+            <label>Performance Obligation</label>
+            <fieldtype>TEXT</fieldtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_recog_pattern">
+            <label>Recognition Pattern</label>
+            <fieldtype>SELECT</fieldtype>
+            <selectrecordtype>[scriptid=customlist_mcnish_recog_pattern]</selectrecordtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_eac">
+            <label>Estimate at Completion (EAC)</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_cum_cost_incurred">
+            <label>Cumulative Costs Incurred</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_pct_complete">
+            <label>Percent Complete</label>
+            <fieldtype>PERCENT</fieldtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_prior_pct">
+            <label>Prior Period % Complete</label>
+            <fieldtype>PERCENT</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_cum_revenue">
+            <label>Cumulative Revenue Recognized</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_incr_revenue">
+            <label>Incremental Revenue This Period</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_period_cost">
+            <label>Period Cost Incurred</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>T</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_labor_amt">
+            <label>Labor Cost (1401)</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_material_amt">
+            <label>Material Cost (1402)</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_subcon_amt">
+            <label>Subcontractor Cost (1403)</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_overhead_amt">
+            <label>Overhead Cost (1404)</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_travel_amt">
+            <label>Travel &amp; Expense Cost (1405)</label>
+            <fieldtype>CURRENCY</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_cost_recog_je">
+            <label>Cost Recognition JE</label>
+            <fieldtype>SELECT</fieldtype>
+            <selectrecordtype>-30</selectrecordtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+        <customrecordcustomfield scriptid="custrecord_wrl_notes">
+            <label>Notes</label>
+            <fieldtype>TEXTAREA</fieldtype>
+            <ismandatory>F</ismandatory>
+            <displaytype>NORMAL</displaytype>
+        </customrecordcustomfield>
+    </customrecordcustomfields>
+</customrecordtype>
