@@ -51,35 +51,31 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
             '1405': 'Travel & Expense',
         },
 
-        // Performance obligations with allocated transaction prices and default EACs
+        // Performance obligations with allocated transaction prices
+        // EAC is sourced dynamically from the project budget — not hardcoded
         obligations: {
             'Equipment Build': {
                 allocatedPrice: 1033465,
-                defaultEAC: 875000,
                 pattern: 'Over-Time (Cost-to-Cost)',
                 patternListValue: '1',
             },
             'Installation': {
                 allocatedPrice: 76772,
-                defaultEAC: 55000,
                 pattern: 'Point-in-Time',
                 patternListValue: '2',
             },
             'Training': {
                 allocatedPrice: 24606,
-                defaultEAC: 18000,
                 pattern: 'Point-in-Time',
                 patternListValue: '2',
             },
             'Extended Warranty': {
                 allocatedPrice: 73819,
-                defaultEAC: 0,
                 pattern: 'Ratable',
                 patternListValue: '3',
             },
             'Spare Parts': {
                 allocatedPrice: 41338,
-                defaultEAC: 0,
                 pattern: 'Point-in-Time',
                 patternListValue: '2',
             },
@@ -149,209 +145,369 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
     };
 
     /**
-     * Query cumulative WIP debits for a project, grouped by WIP sub-account.
+     * Query cumulative project costs grouped by WIP sub-account category.
      * Uses two search paths:
      *   1. Project-coded transactions (vendor bills, JEs, expense reports)
      *      where the Name/Entity field = the project
      *   2. Work order transactions (WO Issue, WO Completion, WO Close)
-     *      where the WO's entity/customer field links to the project
-     *      (these GL lines may not carry the project on the Name field)
+     *      where the WO's entity/customer field links to the project.
+     *      Path 2 has two sub-searches:
+     *        2a. Net WIP balance (debit - credit) on WIP accounts (1300, 1400, 1401-1405)
+     *        2b. Expense account debits from WO Completions (6780, 6360, 6790, etc.)
+     *            — these represent costs that already left WIP through manufacturing
      *
      * Excludes our own cost recognition JEs (identified by memo prefix).
      *
      * @param {string} projectId - Internal ID of the project (job)
      * @param {string} periodEndDate - End date of the period (MM/DD/YYYY)
      * @param {Object} accountMap - Map of account numbers to internal IDs
-     * @returns {Object} { byAccount: { '1401': amount, ... }, total: number }
+     * @returns {Object} { byAccount: { '1401': amount, ... }, total: number,
+     *                      wipOnly: { '1401': amount, ... }, wipTotal: number }
+     *   byAccount/total = total costs incurred by category (for % complete)
+     *   wipOnly/wipTotal = costs still in WIP (for cost recognition JE)
      */
     const queryWIPBalances = (projectId, periodEndDate, accountMap) => {
-        const wipAccountIds = [];
+        // ── Build account ID lists ──
+        // Path 1 uses ONLY sub-accounts 1401-1405 (direct project costs)
+        const subAccountIds = [];
         const idToNumber = {};
         for (const acctNum of Object.keys(WIP_CONFIG.accountMap)) {
             const id = accountMap[acctNum];
             if (id) {
-                wipAccountIds.push(id);
+                subAccountIds.push(id);
                 idToNumber[id] = acctNum;
             }
         }
 
-        // Also include WIP accounts (1300, 1400) for WO transactions
-        // that may post to these rather than the sub-accounts
-        const extraWipAccounts = ['1300', '1400'];
-        for (const extraNum of extraWipAccounts) {
-            const extraId = accountMap[extraNum] || findAccountId(extraNum);
-            if (extraId && wipAccountIds.indexOf(extraId) === -1) {
-                wipAccountIds.push(extraId);
-                idToNumber[extraId] = '1402'; // Map WIP debits to Materials by default
+        // Path 2 uses parent WIP accounts 1300/1400 (WO manufacturing costs)
+        const parentWipIds = [];
+        for (const parentNum of ['1300', '1400']) {
+            const parentId = accountMap[parentNum] || findAccountId(parentNum);
+            if (parentId) {
+                parentWipIds.push(parentId);
             }
         }
 
-        if (wipAccountIds.length === 0) {
+        // Combined list for Path 2a (to find WO transactions on any WIP account)
+        const allWipIds = subAccountIds.concat(parentWipIds);
+
+        if (subAccountIds.length === 0 && parentWipIds.length === 0) {
             log.error('queryWIPBalances', 'No WIP accounts found');
-            return { byAccount: {}, total: 0 };
+            return { byAccount: {}, total: 0, wipOnly: {}, wipTotal: 0 };
         }
 
+        // byAccount = total costs incurred by category (for % complete calculation)
+        // wipOnly  = costs still sitting in WIP accounts (for cost recognition JE)
         const byAccount = {};
+        const wipOnly = {};
         for (const acctNum of Object.keys(WIP_CONFIG.accountMap)) {
             byAccount[acctNum] = 0;
+            wipOnly[acctNum] = 0;
         }
 
-        // ── Search Path 1: Project-coded transactions ──
+        // ══════════════════════════════════════════════════════
+        // PATH 1: Project-coded transactions on WIP sub-accounts (1401-1405)
         // Finds vendor bills, JEs, expense reports where Name/Entity = project
-        try {
-            const projectSearch = search.create({
-                type: 'transaction',
-                filters: [
-                    ['account', 'anyof', wipAccountIds],
-                    'AND', ['name', 'anyof', projectId],
-                    'AND', ['trandate', 'onorbefore', periodEndDate],
-                    'AND', ['debitamount', 'greaterthan', '0'],
-                    'AND', ['memo', 'doesnotcontain', WIP_CONFIG.jeMemoPrefix],
-                    'AND', ['mainline', 'is', 'F'],
-                ],
-                columns: [
-                    search.createColumn({
-                        name: 'debitamount',
-                        summary: search.Summary.SUM,
-                    }),
-                    search.createColumn({
-                        name: 'account',
-                        summary: search.Summary.GROUP,
-                    }),
-                ],
-            });
-
-            projectSearch.run().each((result) => {
-                const acctId = result.getValue({
-                    name: 'account',
-                    summary: search.Summary.GROUP,
-                });
-                const amount = parseFloat(result.getValue({
-                    name: 'debitamount',
-                    summary: search.Summary.SUM,
-                })) || 0;
-                const acctNum = idToNumber[acctId];
-                if (acctNum) {
-                    byAccount[acctNum] += amount;
-                }
-                return true;
-            });
-
-            log.debug('queryWIPBalances', 'Path 1 (project-coded) complete: ' + JSON.stringify(byAccount));
-        } catch (e) {
-            log.error('queryWIPBalances', `Path 1 search failed: ${e.message}`);
-        }
-
-        // ── Search Path 2: Work order transactions linked to the project ──
-        // Step 2a: Find work orders where entity = project
-        const woIds = findWorkOrdersForProject(projectId);
-
-        if (woIds.length > 0) {
-            log.debug('queryWIPBalances', `Found ${woIds.length} work order(s) for project: ${woIds.join(', ')}`);
-
-            // Step 2b: Find WO Issue, WO Completion, and WO Close transactions
-            // from those work orders, with WIP account debits
+        // These are direct project costs that bypass manufacturing.
+        // ══════════════════════════════════════════════════════
+        if (subAccountIds.length > 0) {
             try {
-                const woSearch = search.create({
+                const projectSearch = search.create({
                     type: 'transaction',
                     filters: [
-                        ['type', 'anyof', 'WorkOrd', 'WOIssue', 'WOCompl', 'WOClose'],
-                        'AND', ['account', 'anyof', wipAccountIds],
+                        ['account', 'anyof', subAccountIds],
+                        'AND', ['name', 'anyof', projectId],
                         'AND', ['trandate', 'onorbefore', periodEndDate],
                         'AND', ['debitamount', 'greaterthan', '0'],
+                        'AND', ['memo', 'doesnotcontain', WIP_CONFIG.jeMemoPrefix],
                         'AND', ['mainline', 'is', 'F'],
-                        'AND', [
-                            // Match the WO itself or transactions created from the WO
-                            ['internalid', 'anyof', woIds],
-                            'OR', ['createdfrom', 'anyof', woIds],
-                        ],
                     ],
                     columns: [
-                        search.createColumn({
-                            name: 'debitamount',
-                            summary: search.Summary.SUM,
-                        }),
-                        search.createColumn({
-                            name: 'account',
-                            summary: search.Summary.GROUP,
-                        }),
+                        search.createColumn({ name: 'debitamount', summary: search.Summary.SUM }),
+                        search.createColumn({ name: 'account', summary: search.Summary.GROUP }),
                     ],
                 });
 
-                woSearch.run().each((result) => {
-                    const acctId = result.getValue({
-                        name: 'account',
-                        summary: search.Summary.GROUP,
-                    });
-                    const amount = parseFloat(result.getValue({
-                        name: 'debitamount',
-                        summary: search.Summary.SUM,
-                    })) || 0;
+                projectSearch.run().each((result) => {
+                    const acctId = result.getValue({ name: 'account', summary: search.Summary.GROUP });
+                    const amount = parseFloat(result.getValue({ name: 'debitamount', summary: search.Summary.SUM })) || 0;
                     const acctNum = idToNumber[acctId];
                     if (acctNum) {
                         byAccount[acctNum] += amount;
+                        wipOnly[acctNum] += amount;
                     }
                     return true;
                 });
 
-                log.debug('queryWIPBalances', 'Path 2 (WO transactions) complete: ' + JSON.stringify(byAccount));
+                log.debug('queryWIPBalances', 'Path 1 (project-coded, 1401-1405 only): ' + JSON.stringify(byAccount));
             } catch (e) {
-                log.error('queryWIPBalances', `Path 2 search failed: ${e.message}`);
+                log.error('queryWIPBalances', `Path 1 search failed: ${e.message}`);
+            }
+        }
+
+        // ══════════════════════════════════════════════════════
+        // PATH 2: Work order transactions linked to the project
+        // Manufacturing costs flow through 1300 WIP (set on the assembly item).
+        // WO Issue: Dr. 1300 / Cr. 1210 — materials enter WIP
+        // WO Completion: Dr. expense accounts / Cr. 1300 — costs leave WIP
+        // ══════════════════════════════════════════════════════
+        const woIds = findWorkOrdersForProject(projectId);
+
+        if (woIds.length > 0) {
+            // ── Step 1: Find all child transaction IDs (WO Issue, WO Completion) ──
+            // The 'createdfrom' filter doesn't reliably work in transaction searches
+            // for WO Completions, so we find child IDs first via a mainline search,
+            // then use those IDs directly in subsequent GL line searches.
+            const woChildIds = woIds.slice(); // Start with the WO IDs themselves
+            try {
+                const childSearch = search.create({
+                    type: 'transaction',
+                    filters: [
+                        ['type', 'anyof', 'WOIssue', 'WOCompl', 'WOClose', 'Build', 'Unbuild'],
+                        'AND', ['createdfrom', 'anyof', woIds],
+                        'AND', ['trandate', 'onorbefore', periodEndDate],
+                        'AND', ['mainline', 'is', 'T'],
+                    ],
+                    columns: ['internalid', 'type', 'tranid'],
+                });
+                childSearch.run().each((result) => {
+                    woChildIds.push(result.id);
+                    log.debug('queryWIPBalances', `WO child: id=${result.id}, type=${result.getValue('type')}, tranid=${result.getValue('tranid')}`);
+                    return true;
+                });
+            } catch (e) {
+                log.debug('queryWIPBalances', `Child transaction search failed: ${e.message}`);
+            }
+            log.audit('queryWIPBalances', `WO family IDs (WO + children): ${woChildIds.join(', ')} (${woChildIds.length} total)`);
+
+            // ══════════════════════════════════════════════════════
+            // Understanding the WO GL structure (from diagnostic):
+            //
+            // WO Issue:      Dr. 1300 WIP     / Cr. 1210 Inventory
+            //                → Materials enter WIP from raw inventory
+            //
+            // WO Completion: Dr. 1300 WIP     / Cr. 6780 Direct Labor
+            //   (operation)  Dr. 1300 WIP     / Cr. 6790 Indirect Labor
+            //                Dr. 1300 WIP     / Cr. 6360 Misc Expense (G&A)
+            //                → Labor/overhead costs are APPLIED to WIP
+            //                  (expense accounts are credited, not debited)
+            //
+            // So: ALL manufacturing costs accumulate as debits on 1300 WIP.
+            // The CREDIT side tells us the cost TYPE:
+            //   Cr. 1210 (Inventory) = Materials
+            //   Cr. 6780 (Direct Labor) = Direct Labor
+            //   Cr. 6790 (Indirect Labor) = Overhead
+            //   Cr. 6360 (Misc Expense) = G&A / Overhead
+            //
+            // Strategy: search credit lines on non-WIP accounts from ALL WO family
+            // transactions to categorize costs. The total credits = total WIP debits.
+            // ══════════════════════════════════════════════════════
+
+            // ── Path 2 combined: Categorize WO costs by credit-side account ──
+            try {
+                const woCreditSearch = search.create({
+                    type: 'transaction',
+                    filters: [
+                        ['internalid', 'anyof', woChildIds],
+                        'AND', ['account', 'noneof', allWipIds],
+                        'AND', ['trandate', 'onorbefore', periodEndDate],
+                        'AND', ['creditamount', 'greaterthan', '0'],
+                        'AND', ['mainline', 'is', 'F'],
+                    ],
+                    columns: [
+                        search.createColumn({ name: 'creditamount', summary: search.Summary.SUM }),
+                        search.createColumn({ name: 'account', summary: search.Summary.GROUP }),
+                    ],
+                });
+
+                let woTotalCategorized = 0;
+                woCreditSearch.run().each((result) => {
+                    const acctId = result.getValue({ name: 'account', summary: search.Summary.GROUP });
+                    const amount = parseFloat(result.getValue({ name: 'creditamount', summary: search.Summary.SUM })) || 0;
+
+                    // Look up account name for categorization
+                    let acctName = '';
+                    let acctNumber = '';
+                    try {
+                        const acctLookup = search.lookupFields({
+                            type: 'account',
+                            id: acctId,
+                            columns: ['name', 'number'],
+                        });
+                        acctName = (acctLookup.name || '').toLowerCase();
+                        acctNumber = acctLookup.number || '';
+                    } catch (lookupErr) {
+                        log.debug('queryWIPBalances', `Account lookup failed for ${acctId}: ${lookupErr.message}`);
+                    }
+
+                    // Categorize based on the credited account (source of cost entering WIP)
+                    let category = '1404'; // Default: Overhead / G&A
+                    if (acctName.indexOf('direct labor') >= 0 || acctName.indexOf('direct labour') >= 0) {
+                        category = '1401'; // Direct Labor
+                    } else if (acctName.indexOf('indirect labor') >= 0 || acctName.indexOf('indirect labour') >= 0) {
+                        category = '1404'; // Overhead
+                    } else if (acctName.indexOf('labor') >= 0 || acctName.indexOf('labour') >= 0 || acctName.indexOf('wage') >= 0) {
+                        category = '1401'; // Labor (generic)
+                    } else if (acctName.indexOf('raw material') >= 0 || acctName.indexOf('inventory') >= 0 || acctName.indexOf('finished good') >= 0) {
+                        category = '1402'; // Materials (Cr. 1210 Inventory - Raw Materials)
+                    } else if (acctName.indexOf('subcontract') >= 0) {
+                        category = '1403'; // Subcontractor
+                    } else if (acctName.indexOf('travel') >= 0) {
+                        category = '1405'; // Travel / Expense
+                    } else if (acctName.indexOf('scrap') >= 0) {
+                        category = '1402'; // Scrap → Materials
+                    }
+                    // miscellaneous, g&a, overhead, burden → 1404 (default)
+
+                    byAccount[category] += amount;
+                    wipOnly[category] += amount;
+                    woTotalCategorized += amount;
+                    log.audit('queryWIPBalances', `Path 2: Cr. ${acctNumber} "${acctName}" → $${amount.toFixed(2)} → ${category} (${WIP_CONFIG.accountLabels[category]})`);
+                    return true;
+                });
+
+                log.audit('queryWIPBalances', `Path 2 categorized: $${woTotalCategorized.toFixed(2)} across categories. byAccount=${JSON.stringify(byAccount)}`);
+
+                // Sanity check: compare categorized total to net WIP debit
+                if (allWipIds.length > 0) {
+                    let netWipDebit = 0;
+                    try {
+                        search.create({
+                            type: 'transaction',
+                            filters: [
+                                ['internalid', 'anyof', woChildIds],
+                                'AND', ['account', 'anyof', allWipIds],
+                                'AND', ['trandate', 'onorbefore', periodEndDate],
+                                'AND', ['mainline', 'is', 'F'],
+                            ],
+                            columns: [
+                                search.createColumn({ name: 'debitamount', summary: search.Summary.SUM }),
+                                search.createColumn({ name: 'creditamount', summary: search.Summary.SUM }),
+                            ],
+                        }).run().each((result) => {
+                            const dr = parseFloat(result.getValue({ name: 'debitamount', summary: search.Summary.SUM })) || 0;
+                            const cr = parseFloat(result.getValue({ name: 'creditamount', summary: search.Summary.SUM })) || 0;
+                            netWipDebit = dr - cr;
+                            return true;
+                        });
+                    } catch (e) { /* skip sanity check */ }
+                    log.audit('queryWIPBalances', `Path 2 sanity check: net WIP debit=$${netWipDebit.toFixed(2)}, categorized credits=$${woTotalCategorized.toFixed(2)}, diff=$${(netWipDebit - woTotalCategorized).toFixed(2)}`);
+                }
+            } catch (e) {
+                log.error('queryWIPBalances', `Path 2 WO credit search failed: ${e.message}`);
             }
         } else {
-            log.debug('queryWIPBalances', 'No work orders found for project — skipping Path 2');
+            log.audit('queryWIPBalances', 'No work orders found for project — Path 2 skipped. Check WO→project linkage.');
         }
 
         let total = 0;
         for (const amt of Object.values(byAccount)) {
             total += amt;
         }
+        let wipTotal = 0;
+        for (const amt of Object.values(wipOnly)) {
+            wipTotal += amt;
+        }
 
-        log.audit('queryWIPBalances', `Total WIP costs for project ${projectId}: $${total.toLocaleString()} (Path 1 + Path 2)`);
-        return { byAccount, total };
+        log.audit('queryWIPBalances', `Project ${projectId}: byAccount=${JSON.stringify(byAccount)}, total=$${total.toFixed(2)}, wipOnly=${JSON.stringify(wipOnly)}, wipTotal=$${wipTotal.toFixed(2)}`);
+        return { byAccount, total, wipOnly, wipTotal };
     };
 
     /**
-     * Find all work orders linked to a project via the entity/customer field.
+     * Find all work orders linked to a project.
+     * Tries multiple search strategies since the WO→project linkage varies by configuration:
+     *   1. entity field (Customer:Project on WO header)
+     *   2. job field (alternate project field)
+     *   3. name field on WO transactions (some configs carry project on GL lines)
+     *   4. custbody fields (custom project fields added by some bundles)
      *
      * @param {string} projectId - Internal ID of the project (job)
      * @returns {string[]} Array of work order internal IDs
      */
     const findWorkOrdersForProject = (projectId) => {
-        const woIds = [];
-        try {
-            const woSearch = search.create({
-                type: 'workorder',
-                filters: [
-                    ['entity', 'anyof', projectId],
-                ],
-                columns: ['internalid'],
-            });
+        const woIdSet = {};
 
-            woSearch.run().each((result) => {
-                woIds.push(result.id);
+        // Strategy 1: entity field
+        try {
+            search.create({
+                type: 'workorder',
+                filters: [['entity', 'anyof', projectId]],
+                columns: ['internalid'],
+            }).run().each((result) => {
+                woIdSet[result.id] = true;
                 return true;
             });
+            log.debug('findWorkOrdersForProject', `Strategy 1 (entity): found ${Object.keys(woIdSet).length} WO(s)`);
         } catch (e) {
-            log.debug('findWorkOrdersForProject', `Search failed: ${e.message}`);
-            // Try alternate field: job/customer
-            try {
-                const woSearch2 = search.create({
-                    type: 'workorder',
-                    filters: [
-                        ['job', 'anyof', projectId],
-                    ],
-                    columns: ['internalid'],
-                });
+            log.debug('findWorkOrdersForProject', `Strategy 1 (entity) failed: ${e.message}`);
+        }
 
-                woSearch2.run().each((result) => {
-                    woIds.push(result.id);
+        // Strategy 2: job field
+        if (Object.keys(woIdSet).length === 0) {
+            try {
+                search.create({
+                    type: 'workorder',
+                    filters: [['job', 'anyof', projectId]],
+                    columns: ['internalid'],
+                }).run().each((result) => {
+                    woIdSet[result.id] = true;
                     return true;
                 });
-            } catch (e2) {
-                log.debug('findWorkOrdersForProject', `Alternate search also failed: ${e2.message}`);
+                log.debug('findWorkOrdersForProject', `Strategy 2 (job): found ${Object.keys(woIdSet).length} WO(s)`);
+            } catch (e) {
+                log.debug('findWorkOrdersForProject', `Strategy 2 (job) failed: ${e.message}`);
             }
         }
+
+        // Strategy 3: Search WO transactions where Name/Entity = project
+        // (WO Issue/Completion GL lines may carry the project even if the WO header doesn't)
+        if (Object.keys(woIdSet).length === 0) {
+            try {
+                search.create({
+                    type: 'transaction',
+                    filters: [
+                        ['type', 'anyof', 'WorkOrd'],
+                        'AND', ['name', 'anyof', projectId],
+                        'AND', ['mainline', 'is', 'T'],
+                    ],
+                    columns: ['internalid'],
+                }).run().each((result) => {
+                    woIdSet[result.id] = true;
+                    return true;
+                });
+                log.debug('findWorkOrdersForProject', `Strategy 3 (transaction name): found ${Object.keys(woIdSet).length} WO(s)`);
+            } catch (e) {
+                log.debug('findWorkOrdersForProject', `Strategy 3 (transaction name) failed: ${e.message}`);
+            }
+        }
+
+        // Strategy 4: Search for WO Issue/Completion transactions where Name = project
+        // and trace back to the parent WO via createdfrom
+        if (Object.keys(woIdSet).length === 0) {
+            try {
+                search.create({
+                    type: 'transaction',
+                    filters: [
+                        ['type', 'anyof', 'WOIssue', 'WOCompl'],
+                        'AND', ['name', 'anyof', projectId],
+                        'AND', ['mainline', 'is', 'T'],
+                    ],
+                    columns: [
+                        search.createColumn({ name: 'createdfrom' }),
+                    ],
+                }).run().each((result) => {
+                    const parentId = result.getValue('createdfrom');
+                    if (parentId) woIdSet[parentId] = true;
+                    return true;
+                });
+                log.debug('findWorkOrdersForProject', `Strategy 4 (child transaction name→createdfrom): found ${Object.keys(woIdSet).length} WO(s)`);
+            } catch (e) {
+                log.debug('findWorkOrdersForProject', `Strategy 4 failed: ${e.message}`);
+            }
+        }
+
+        const woIds = Object.keys(woIdSet);
+        log.audit('findWorkOrdersForProject', `Project ${projectId}: found ${woIds.length} work order(s): ${woIds.join(', ') || '(none)'}`);
         return woIds;
     };
 
@@ -418,6 +574,118 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
         return (Number(value) * 100).toFixed(2) + '%';
     };
 
+    /**
+     * Get the EAC (Estimate at Completion) from the project budget.
+     * Searches project task records and sums planned/estimated cost.
+     * Falls back to the job record's estimatedcost field.
+     *
+     * @param {string} projectId - Internal ID of the project (job)
+     * @returns {Object} { amount: number, source: string }
+     */
+    const getProjectBudgetEAC = (projectId) => {
+        // Approach 1: Sum project task estimated costs
+        try {
+            const taskSearch = search.create({
+                type: 'projecttask',
+                filters: [
+                    ['company', 'anyof', projectId],
+                ],
+                columns: [
+                    search.createColumn({
+                        name: 'estimatedcost',
+                        summary: search.Summary.SUM,
+                    }),
+                ],
+            });
+
+            const results = taskSearch.run().getRange({ start: 0, end: 1 });
+            if (results.length > 0) {
+                const total = parseFloat(results[0].getValue({
+                    name: 'estimatedcost',
+                    summary: search.Summary.SUM,
+                })) || 0;
+                if (total > 0) {
+                    log.debug('getProjectBudgetEAC', `Project task budget total: ${total}`);
+                    return { amount: total, source: 'Project Task Budget' };
+                }
+            }
+        } catch (e) {
+            log.debug('getProjectBudgetEAC', `Project task search failed: ${e.message}`);
+        }
+
+        // Approach 2: Try plannedcost on project tasks
+        try {
+            const taskSearch2 = search.create({
+                type: 'projecttask',
+                filters: [
+                    ['company', 'anyof', projectId],
+                ],
+                columns: [
+                    search.createColumn({
+                        name: 'plannedcost',
+                        summary: search.Summary.SUM,
+                    }),
+                ],
+            });
+
+            const results2 = taskSearch2.run().getRange({ start: 0, end: 1 });
+            if (results2.length > 0) {
+                const total2 = parseFloat(results2[0].getValue({
+                    name: 'plannedcost',
+                    summary: search.Summary.SUM,
+                })) || 0;
+                if (total2 > 0) {
+                    log.debug('getProjectBudgetEAC', `Project task planned cost total: ${total2}`);
+                    return { amount: total2, source: 'Project Task Planned Cost' };
+                }
+            }
+        } catch (e) {
+            log.debug('getProjectBudgetEAC', `Planned cost search failed: ${e.message}`);
+        }
+
+        // Approach 3: Read estimated cost from the job record directly
+        try {
+            const jobRec = record.load({ type: 'job', id: projectId });
+            const fields = ['estimatedcost', 'projectedtotalcost', 'estimatedgrossprofit'];
+            for (const fieldId of fields) {
+                try {
+                    const val = parseFloat(jobRec.getValue({ fieldId })) || 0;
+                    if (val > 0) {
+                        log.debug('getProjectBudgetEAC', `Job record ${fieldId}: ${val}`);
+                        return { amount: val, source: 'Project Record (' + fieldId + ')' };
+                    }
+                } catch (e) { /* field may not exist */ }
+            }
+        } catch (e) {
+            log.debug('getProjectBudgetEAC', `Job record load failed: ${e.message}`);
+        }
+
+        // Approach 4: Sum budget lines from the project budget sublist
+        try {
+            const budgetSearch = search.create({
+                type: 'job',
+                filters: [['internalid', 'anyof', projectId]],
+                columns: [
+                    search.createColumn({ name: 'estimatedcost' }),
+                ],
+            });
+
+            const results = budgetSearch.run().getRange({ start: 0, end: 1 });
+            if (results.length > 0) {
+                const val = parseFloat(results[0].getValue('estimatedcost')) || 0;
+                if (val > 0) {
+                    log.debug('getProjectBudgetEAC', `Job search estimatedcost: ${val}`);
+                    return { amount: val, source: 'Project Budget' };
+                }
+            }
+        } catch (e) {
+            log.debug('getProjectBudgetEAC', `Job search failed: ${e.message}`);
+        }
+
+        log.debug('getProjectBudgetEAC', 'No budget found for project ' + projectId);
+        return { amount: 0, source: 'Manual Entry Required' };
+    };
+
     // ════════════════════════════════════════════════════════
     // GET HANDLER — Build the review/preview form
     // ════════════════════════════════════════════════════════
@@ -434,6 +702,7 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
         const form = serverWidget.createForm({
             title: 'WIP Cost Recognition Engine',
         });
+        form.clientScriptModulePath = './mcnish_wip_engine_cs.js';
 
         form.addFieldGroup({
             id: 'grp_selection',
@@ -450,20 +719,7 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
         });
         projectField.isMandatory = true;
 
-        // Obligation field
-        const obligationField = form.addField({
-            id: 'custpage_obligation',
-            type: serverWidget.FieldType.SELECT,
-            label: 'Performance Obligation',
-            container: 'grp_selection',
-        });
-        obligationField.addSelectOption({ value: '', text: '' });
-        for (const name of Object.keys(WIP_CONFIG.obligations)) {
-            obligationField.addSelectOption({ value: name, text: name });
-        }
-        obligationField.isMandatory = true;
-
-        // Period end date
+        // Period end date — default to last day of current month
         const periodDateField = form.addField({
             id: 'custpage_period_end',
             type: serverWidget.FieldType.DATE,
@@ -471,13 +727,18 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
             container: 'grp_selection',
         });
         periodDateField.isMandatory = true;
+        const now = new Date();
+        const lastDayOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+        const defaultPeriodEnd = (lastDayOfMonth.getMonth() + 1) + '/' + lastDayOfMonth.getDate() + '/' + lastDayOfMonth.getFullYear();
+        periodDateField.defaultValue = defaultPeriodEnd;
 
-        // If project and obligation are selected, calculate and show preview
+        // If project and period end are provided, show the preview
+        // Obligation defaults to Equipment Build if not specified
         const projectId = params.custpage_project;
-        const obligation = params.custpage_obligation;
         const periodEnd = params.custpage_period_end;
+        const obligation = params.custpage_obligation || 'Equipment Build';
 
-        if (projectId && obligation && periodEnd) {
+        if (projectId && periodEnd) {
             return showPreview(context, form, projectId, obligation, periodEnd);
         }
 
@@ -507,8 +768,18 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
 
         // Re-set field values so they persist
         form.getField({ id: 'custpage_project' }).defaultValue = projectId;
-        form.getField({ id: 'custpage_obligation' }).defaultValue = obligation;
         form.getField({ id: 'custpage_period_end' }).defaultValue = periodEnd;
+
+        // Obligation dropdown — shown on the preview page so user can switch
+        const obligationField = form.addField({
+            id: 'custpage_obligation',
+            type: serverWidget.FieldType.SELECT,
+            label: 'Performance Obligation',
+            container: 'grp_selection',
+        });
+        for (const name of Object.keys(WIP_CONFIG.obligations)) {
+            obligationField.addSelectOption({ value: name, text: name, isSelected: name === obligation });
+        }
 
         // Build account map
         const accountMap = buildAccountMap();
@@ -531,12 +802,37 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
             label: 'EAC',
             container: 'grp_eac',
         });
-        // Use prior EAC if available, otherwise default
-        const currentEAC = prior.eac > 0 ? prior.eac : obligationConfig.defaultEAC;
+
+        // EAC waterfall: URL param (Recalculate/user override) → prior log → project budget → 0
+        const paramEAC = parseFloat(context.request.parameters.custpage_eac) || 0;
+        let currentEAC = 0;
+        let eacSource = '';
+        if (paramEAC > 0) {
+            currentEAC = paramEAC;
+            eacSource = 'User Override';
+        } else if (prior.eac > 0) {
+            currentEAC = prior.eac;
+            eacSource = 'Prior Period Log';
+        } else {
+            const budgetEAC = getProjectBudgetEAC(projectId);
+            currentEAC = budgetEAC.amount;
+            eacSource = budgetEAC.source;
+        }
         eacField.defaultValue = currentEAC;
         eacField.isMandatory = true;
 
+        // Show where the EAC value came from
+        const eacSourceField = form.addField({
+            id: 'custpage_eac_source',
+            type: serverWidget.FieldType.TEXT,
+            label: 'EAC Source',
+            container: 'grp_eac',
+        });
+        eacSourceField.defaultValue = eacSource;
+        eacSourceField.updateDisplayType({ displayType: serverWidget.FieldDisplayType.INLINE });
+
         // ── Calculations ──
+        // Use total costs incurred (including WO Completion expenses) for % complete
         const cumulativeCost = wipData.total;
         const periodCost = cumulativeCost - prior.cumulativeCost;
         const pctComplete = currentEAC > 0 ? cumulativeCost / currentEAC : 0;
@@ -584,18 +880,19 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
             label: 'WIP Cost Breakdown',
         });
 
-        wipSublist.addField({ id: 'custpage_wip_acct', type: serverWidget.FieldType.TEXT, label: 'WIP Account' });
+        wipSublist.addField({ id: 'custpage_wip_acct', type: serverWidget.FieldType.TEXT, label: 'Cost Category' });
         wipSublist.addField({ id: 'custpage_wip_label', type: serverWidget.FieldType.TEXT, label: 'Cost Type' });
         wipSublist.addField({ id: 'custpage_wip_prior', type: serverWidget.FieldType.CURRENCY, label: 'Prior Cumulative' });
         wipSublist.addField({ id: 'custpage_wip_period', type: serverWidget.FieldType.CURRENCY, label: 'This Period' });
         wipSublist.addField({ id: 'custpage_wip_cumulative', type: serverWidget.FieldType.CURRENCY, label: 'New Cumulative' });
+        wipSublist.addField({ id: 'custpage_wip_inwip', type: serverWidget.FieldType.CURRENCY, label: 'In WIP' });
 
-        // We don't have per-account prior data on this first pass, so estimate from prior total
-        // In practice, the prior log has per-account breakdowns
         let lineIdx = 0;
         for (const acctNum of Object.keys(WIP_CONFIG.accountMap)) {
+            // byAccount = total costs incurred (WIP + already-recognized WO Completion expenses)
             const cumAmount = wipData.byAccount[acctNum] || 0;
-            // Get prior per-account amount from prior log if available
+            // wipOnly = costs still sitting in WIP accounts (available for JE)
+            const wipAmount = wipData.wipOnly[acctNum] || 0;
             const priorAmount = getPriorAccountAmount(projectId, obligation, acctNum);
             const periodAmount = cumAmount - priorAmount;
 
@@ -604,6 +901,7 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
             wipSublist.setSublistValue({ id: 'custpage_wip_prior', line: lineIdx, value: priorAmount.toFixed(2) });
             wipSublist.setSublistValue({ id: 'custpage_wip_period', line: lineIdx, value: periodAmount.toFixed(2) });
             wipSublist.setSublistValue({ id: 'custpage_wip_cumulative', line: lineIdx, value: cumAmount.toFixed(2) });
+            wipSublist.setSublistValue({ id: 'custpage_wip_inwip', line: lineIdx, value: wipAmount.toFixed(2) });
             lineIdx++;
         }
 
@@ -634,9 +932,10 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
         let jeLine = 0;
         let jeTotal = 0;
         for (const wipAcctNum of Object.keys(WIP_CONFIG.accountMap)) {
-            const cumAmount = wipData.byAccount[wipAcctNum] || 0;
+            // JE only moves costs that are actually in WIP accounts (wipOnly)
+            const wipCumAmount = wipData.wipOnly[wipAcctNum] || 0;
             const priorAmount = getPriorAccountAmount(projectId, obligation, wipAcctNum);
-            const periodAmount = cumAmount - priorAmount;
+            const periodAmount = wipCumAmount - priorAmount;
 
             if (periodAmount <= 0) continue;
 
@@ -726,12 +1025,13 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
         setHidden('custpage_h_alloc_price', allocatedPrice);
         setHidden('custpage_h_pattern_value', obligationConfig.patternListValue);
 
-        // Per-account period amounts (for JE creation)
+        // Per-account amounts — JE uses wipOnly, log record uses byAccount (total costs)
         for (const acctNum of Object.keys(WIP_CONFIG.accountMap)) {
-            const cumAmount = wipData.byAccount[acctNum] || 0;
+            const wipCumAmount = wipData.wipOnly[acctNum] || 0;
+            const totalCumAmount = wipData.byAccount[acctNum] || 0;
             const priorAmount = getPriorAccountAmount(projectId, obligation, acctNum);
-            setHidden('custpage_h_amt_' + acctNum, cumAmount - priorAmount);
-            setHidden('custpage_h_cum_' + acctNum, cumAmount);
+            setHidden('custpage_h_amt_' + acctNum, wipCumAmount - priorAmount); // JE amount (WIP only)
+            setHidden('custpage_h_cum_' + acctNum, totalCumAmount); // Log record (total costs)
         }
 
         // Buttons
@@ -878,7 +1178,6 @@ define(['N/record', 'N/search', 'N/log', 'N/ui/serverWidget', 'N/redirect', 'N/u
                 deploymentId: runtime.getCurrentScript().deploymentId,
                 parameters: {
                     custpage_project: params.custpage_project,
-                    custpage_obligation: params.custpage_obligation,
                     custpage_period_end: params.custpage_period_end,
                 },
             });
