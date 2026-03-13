@@ -20,6 +20,9 @@ Building a NetSuite demo environment for McNish Water, an Engineer-to-Order (ETO
   - `src/Objects/customscript_mcnish_demo_loader.xml` — Demo loader script + deployment
   - `src/Objects/customscript_mcnish_wip_engine.xml` — WIP engine Suitelet + deployment
   - `src/Objects/customrecord_mcnish_wip_recog_log.xml` — Custom record: WIP Cost Recognition Log (17 fields, audit trail)
+  - `src/FileCabinet/SuiteScripts/McNish/mcnish_pct_complete_calc.js` — Suitelet: Project % Complete Calculator. Queries posting transactions (Bill, Bill Credit, Assembly Build, Expense Report, Journal) to derive cost-to-date, calculates % complete (CTD/EAC), and writes the result to the project's percentcompleteoverride sublist.
+  - `src/FileCabinet/SuiteScripts/McNish/mcnish_pct_complete_calc_cs.js` — Client script for % Complete Calculator (Recalculate/Back buttons)
+  - `src/Objects/customscript_mcnish_pct_calc.xml` — % Complete Calculator Suitelet + deployment
   - `src/Objects/customlist_mcnish_recog_pattern.xml` — Custom list: Recognition Pattern (Over-Time / Point-in-Time / Ratable)
   - `src/manifest.xml`, `src/deploy.xml` — SDF project config
   - Deploy with: `cd mcnish-sdf && npm install && npx suitecloud account:setup && npx suitecloud project:deploy`
@@ -63,7 +66,9 @@ Building a NetSuite demo environment for McNish Water, an Engineer-to-Order (ETO
 
 **WIP Engine Suitelet does:** Queries WIP balances, calculates % complete, previews cost recognition JE, writes % complete to project, creates cost recognition JE (WIP → COGS), creates audit log record. Supports over-time (cost-to-cost) and point-in-time recognition patterns.
 
-**Must be done manually:** Feature enablement, ARM preferences, 5 rev rec rules, 5 fair value formulas, 5 element mappings, 4 work centers, 1 manufacturing routing, billing schedule on SO, warranty dates on revenue element, run WIP Recognition Engine monthly, run ARM Process Revenue Plans monthly
+**% Complete Calculator Suitelet does:** Queries posting transactions (Bill, Bill Credit, Assembly Build, Expense Report, Journal) filtered by project to derive cost-to-date. Pulls EAC from project budget fields (custentity_c2c_cost_budget_labor + custentity_c2c_cost_budget_nonlabor). Calculates % complete (CTD/EAC). Allows EAC override and recalculation. Writes % complete to the project's percentcompleteoverride sublist for the selected accounting period.
+
+**Must be done manually:** Feature enablement, ARM preferences, 5 rev rec rules, 5 fair value formulas, 5 element mappings, 4 work centers, 1 manufacturing routing, billing schedule on SO, warranty dates on revenue element, run WIP Recognition Engine monthly, run % Complete Calculator monthly, run ARM Process Revenue Plans monthly
 
 ## Demo Scenario Numbers
 - Contract: $1,250,000 total, 5 performance obligations

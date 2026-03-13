@@ -1,0 +1,16 @@
+<suitelet scriptid="customscript_mcnish_pct_calc">
+    <name>McNish % Complete Calculator</name>
+    <notifyowner>T</notifyowner>
+    <description>Calculates project percent complete (cost-to-date / EAC) from posting transactions and writes the result to the project percentcompleteoverride sublist.</description>
+    <scriptfile>[/SuiteScripts/McNish/mcnish_pct_complete_calc.js]</scriptfile>
+    <isinactive>F</isinactive>
+    <scriptdeployments>
+        <scriptdeployment scriptid="customdeploy_mcnish_pct_calc">
+            <title>McNish % Complete Calculator</title>
+            <isdeployed>T</isdeployed>
+            <loglevel>DEBUG</loglevel>
+            <status>RELEASED</status>
+            <allroles>T</allroles>
+        </scriptdeployment>
+    </scriptdeployments>
+</suitelet>

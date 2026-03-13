@@ -7,5 +7,6 @@
         <path>~/Objects/customlist_mcnish_recog_pattern.xml</path>
         <path>~/Objects/customrecord_mcnish_wip_recog_log.xml</path>
         <path>~/Objects/customscript_mcnish_wip_engine.xml</path>
+        <path>~/Objects/customscript_mcnish_pct_calc.xml</path>
     </objects>
 </deploy>
